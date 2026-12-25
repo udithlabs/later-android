@@ -1,0 +1,137 @@
+package com.udithlabs.later
+
+import androidx.compose.ui.graphics.Color
+import com.udithlabs.later.physics.ConfettiPhysicsState
+import com.udithlabs.later.physics.OrbPhysicsState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.hypot
+
+class PhysicsStateTest {
+
+    @Test
+    fun orbEntersZeroFpsDeepSleepWhenIdle() {
+        val orb = OrbPhysicsState()
+        orb.updateSize(900f)
+        orb.wake(0L)
+
+        var slept = false
+        var now = 0L
+        while (now <= 16_000L && orb.isRunning) {
+            now += 16L
+            orb.step(
+                nowMs = now,
+                isReducedMotion = false,
+                onCreak = {},
+                onRimBoing = {},
+                onEnterDeepSleep = { slept = true },
+                onReducedMotionPause = {},
+            )
+        }
+
+        assertTrue("Orb should enter deep sleep around 12.5-15s of idle", slept)
+        assertTrue("isAsleep should be true", orb.isAsleep)
+        assertFalse("isRunning should drop to false (0 FPS)", orb.isRunning)
+        assertTrue("Sleep should not happen before 12.5s", now > 12_500L)
+    }
+
+    @Test
+    fun reducedMotionPausesEarlyAndSchedulesSleep() {
+        val orb = OrbPhysicsState()
+        orb.updateSize(720f)
+        orb.wake(0L)
+
+        var scheduledDelay: Long? = null
+        var now = 0L
+        while (now <= 4_000L && orb.isRunning) {
+            now += 16L
+            orb.step(
+                nowMs = now,
+                isReducedMotion = true,
+                onCreak = {},
+                onRimBoing = {},
+                onEnterDeepSleep = {},
+                onReducedMotionPause = { delay -> scheduledDelay = delay },
+            )
+        }
+
+        assertFalse("Reduced-motion loop should pause early", orb.isRunning)
+        assertTrue("Pause should happen around 2.2s", now in 2_200L..3_200L)
+        assertTrue("Sleep timer should be scheduled for remaining ~10s", (scheduledDelay ?: 0L) > 8_000L)
+    }
+
+    @Test
+    fun highFrequencyPointerGazeDoesNotFreezeEyes() {
+        val orb = OrbPhysicsState()
+        orb.updateSize(720f)
+        orb.wake(0L)
+
+        // Simulate 240Hz pointer input (every 4ms) for 400ms
+        for (t in 0L..400L step 4L) {
+            orb.recordGaze(0.8f, -0.4f, t)
+        }
+        // Step past the 240ms lazy gaze lag
+        orb.step(
+            nowMs = 420L,
+            isReducedMotion = false,
+            onCreak = {},
+            onRimBoing = {},
+            onEnterDeepSleep = {},
+            onReducedMotionPause = {},
+        )
+
+        assertTrue("Lazy eyes should follow high-Hz touch events", orb.lazyLookX > 0.7f)
+        assertTrue("Lazy eyes Y should follow high-Hz touch events", orb.lazyLookY < -0.3f)
+    }
+
+    @Test
+    fun pokeVelocityScalesProportionallyAcrossScreenDensities() {
+        val smallOrb = OrbPhysicsState().apply { updateSize(360f) }
+        val bigOrb = OrbPhysicsState().apply { updateSize(1080f) }
+
+        smallOrb.applyPoke(smallOrb.cx + 40f, smallOrb.cy, 100L)
+        bigOrb.applyPoke(bigOrb.cx + 120f, bigOrb.cy, 100L)
+
+        val smallNorm = hypot(smallOrb.vx, smallOrb.vy) / smallOrb.sizePx
+        val bigNorm = hypot(bigOrb.vx, bigOrb.vy) / bigOrb.sizePx
+        assertEquals(smallNorm, bigNorm, 0.0005f)
+    }
+
+    @Test
+    fun confettiRejectsNanOriginPinsToFloorAndHaltsAtZeroFps() {
+        val confetti = ConfettiPhysicsState()
+        val palette = listOf(Color.Blue, Color.Yellow)
+
+        confetti.spawn(Float.NaN, Float.NaN, 3f, palette, isReducedMotion = false)
+        assertTrue("NaN origin must be ignored", confetti.pieces.isEmpty())
+        assertFalse("NaN origin must not start frame loop", confetti.isRunning)
+
+        confetti.spawn(300f, 500f, 2f, palette, isReducedMotion = false)
+        assertTrue(confetti.isRunning)
+
+        var now = 0L
+        var landedObserved = false
+        while (now < 20_000L && confetti.isRunning) {
+            now += 16L
+            // Simulate window growing taller after landing
+            val floorY = if (landedObserved) 1400f else 900f
+            confetti.step(now, floorY = floorY, density = 2f)
+            if (!landedObserved && confetti.pieces.any { it.landed }) {
+                landedObserved = true
+                // Step once more with the taller floor and verify landed tiles pin to new floorY
+                now += 16L
+                confetti.step(now, floorY = 1400f, density = 2f)
+                assertTrue(
+                    "Landed confetti must re-pin to new floorY on resize",
+                    confetti.pieces.filter { it.landed }.all { it.y == 1400f },
+                )
+            }
+        }
+
+        assertTrue("Confetti should land before fading", landedObserved)
+        assertTrue("All confetti should fade and clear", confetti.pieces.isEmpty())
+        assertFalse("Confetti loop must halt at 0 FPS once cleared", confetti.isRunning)
+    }
+}

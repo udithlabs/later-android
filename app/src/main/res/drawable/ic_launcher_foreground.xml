@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Soft contact shadow -->
+    <path
+        android:fillColor="#261E2824"
+        android:pathData="M55,73m-18,0a18,5 0,1 1,36 0a18,5 0,1 1,-36 0" />
+    <!-- Sleepy blue orb body -->
+    <path
+        android:fillColor="#3B5CCC"
+        android:pathData="M54,31c13.5,0 24,10.2 24,23.2c0,13 -10.5,22.8 -24,22.8c-13.5,0 -24,-9.8 -24,-22.8c0,-13 10.5,-23.2 24,-23.2z" />
+    <!-- Soft pillowy highlight -->
+    <path
+        android:fillColor="#4DFFF5D6"
+        android:pathData="M45,42m-8,0a8,5.5 -25,1 1,16 0a8,5.5 -25,1 1,-16 0" />
+    <!-- Half-lidded sleepy eyes -->
+    <path
+        android:fillColor="#F4F7F1"
+        android:pathData="M41.5,52.8h7.2a1.7,1.7 0,0 1,0 3.4h-7.2a1.7,1.7 0,0 1,0 -3.4z" />
+    <path
+        android:fillColor="#F4F7F1"
+        android:pathData="M59.3,52.8h7.2a1.7,1.7 0,0 1,0 3.4h-7.2a1.7,1.7 0,0 1,0 -3.4z" />
+</vector>

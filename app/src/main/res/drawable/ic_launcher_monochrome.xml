@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Single evenOdd silhouette so Android 13+ monochrome themed icons punch out the sleepy eyes -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M54,31c13.5,0 24,10.2 24,23.2c0,13 -10.5,22.8 -24,22.8c-13.5,0 -24,-9.8 -24,-22.8c0,-13 10.5,-23.2 24,-23.2zM41.5,52.8h7.2a1.7,1.7 0,0 1,0 3.4h-7.2a1.7,1.7 0,0 1,0 -3.4zM59.3,52.8h7.2a1.7,1.7 0,0 1,0 3.4h-7.2a1.7,1.7 0,0 1,0 -3.4z" />
+</vector>
