@@ -19,17 +19,25 @@ android {
     applicationId = "com.udithlabs.later"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.0.1"
+    versionCode = 3
+    versionName = "1.0.2"
   }
 
   signingConfigs {
     if (keystorePropsFile.isFile) {
       create("release") {
-        storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
-        storePassword = keystoreProps.getProperty("storePassword")
-        keyAlias = keystoreProps.getProperty("keyAlias")
-        keyPassword = keystoreProps.getProperty("keyPassword")
+        storeFile = rootProject.file(
+          requireNotNull(keystoreProps.getProperty("storeFile")) { "Missing 'storeFile' in keystore.properties" },
+        )
+        storePassword = requireNotNull(keystoreProps.getProperty("storePassword")) {
+          "Missing 'storePassword' in keystore.properties"
+        }
+        keyAlias = requireNotNull(keystoreProps.getProperty("keyAlias")) {
+          "Missing 'keyAlias' in keystore.properties"
+        }
+        keyPassword = requireNotNull(keystoreProps.getProperty("keyPassword")) {
+          "Missing 'keyPassword' in keystore.properties"
+        }
       }
     }
   }
@@ -41,6 +49,7 @@ android {
       signingConfig = if (keystorePropsFile.isFile) {
         signingConfigs.getByName("release")
       } else {
+        logger.warn("WARNING: No keystore.properties found — signing release APK with the DEBUG key.")
         signingConfigs.getByName("debug")
       }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

@@ -68,6 +68,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
@@ -75,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -217,6 +219,9 @@ fun LazyOdometer(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(
+            modifier = Modifier.clearAndSetSemantics {
+                contentDescription = "${safeDigits.chunked(2).joinToString(":")} wasted"
+            },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -247,6 +252,9 @@ fun LazyOdometer(
         }
 
         Row(
+            modifier = Modifier.clearAndSetSemantics {
+                contentDescription = "$doneCount things done"
+            },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -407,14 +415,17 @@ fun DoSomethingButton(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp),
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 color = palette.accentInk,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
             if (percentText.isNotEmpty()) {
                 Text(
@@ -422,6 +433,7 @@ fun DoSomethingButton(
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = palette.accentInk.copy(alpha = 0.86f),
                     maxLines = 1,
+                    softWrap = false,
                 )
             }
         }

@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -59,6 +60,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -173,7 +175,11 @@ fun LaterScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
         ) {
-            val isWide = maxWidth >= 720.dp
+            val dockMode = when {
+                maxWidth >= 840.dp -> DockLayoutMode.TabletSingleRow
+                maxWidth >= 560.dp -> DockLayoutMode.LandscapeTwoRow
+                else -> DockLayoutMode.PhonePortrait
+            }
             val isCompactWidth = maxWidth < 380.dp
 
             Column(
@@ -217,7 +223,7 @@ fun LaterScreen(
                 }
 
                 // Centerpiece: Recessed Stone Dish + Viscous Lazy Orb + Deadpan Status
-                // Measures actual remaining height so the status line is never clipped on short/landscape screens
+                // Measures actual remaining height + live scaled lineHeight so status never clips
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
@@ -226,9 +232,12 @@ fun LaterScreen(
                 ) {
                     val tightHeight = maxHeight < 250.dp
                     val statusGap = if (tightHeight) 8.dp else 16.dp
-                    val reservedStatusHeight = if (tightHeight) 62.dp else 72.dp
-                    val maxDishCap = if (isWide) 350.dp else 326.dp
-                    val availHeightForDish = (maxHeight - reservedStatusHeight).coerceAtLeast(96.dp)
+                    val statusTextHeight = with(density) {
+                        (MaterialTheme.typography.titleLarge.lineHeight * 2).toDp()
+                    }
+                    val reservedStatusHeight = statusGap + statusTextHeight + 8.dp
+                    val maxDishCap = if (dockMode == DockLayoutMode.TabletSingleRow) 350.dp else 326.dp
+                    val availHeightForDish = (maxHeight - reservedStatusHeight).coerceAtLeast(88.dp)
                     val dishSize = min(min(maxWidth * 0.80f, availHeightForDish), maxDishCap)
 
                     Column(
@@ -283,7 +292,7 @@ fun LaterScreen(
                 // Bottom Tactile Console Dock
                 ConsoleDock(
                     uiState = uiState,
-                    isWide = isWide,
+                    dockMode = dockMode,
                     isReducedMotion = isReducedMotion,
                     onDoSomething = onDoSomething,
                     onToggleProductivity = onToggleProductivity,
@@ -352,7 +361,8 @@ private fun AmbientRoomLayer(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLaterPalette.current
-    // Keep as State<Float> so drift is read strictly inside Canvas draw phase (zero per-frame recompositions)
+    // Keep as State<Float> and read strictly inside graphicsLayer so RenderThread translates
+    // the static sunbeam texture on the GPU compositor with zero per-frame Canvas redraws.
     val driftState: State<Float>? = if (shouldAnimate) {
         val infinite = rememberInfiniteTransition(label = "sunbeamDrift")
         infinite.animateFloat(
@@ -368,55 +378,69 @@ private fun AmbientRoomLayer(
         null
     }
 
-    Canvas(modifier = modifier) {
-        if (!isNight) {
-            val driftPx = driftState?.value ?: 0f
-            val stripePeriod = 210.dp.toPx()
-            val stripeWidth = 58.dp.toPx()
-            val diag = hypot(size.width, size.height)
-            val tx = driftPx.dp.toPx()
-            val ty = (driftPx * 0.6f).dp.toPx()
-            withTransform({
-                rotate(degrees = -28f, pivot = Offset(size.width * 0.5f, size.height * 0.5f))
-                translate(left = tx, top = ty)
-            }) {
-                var x = -diag
-                while (x < diag * 2f) {
-                    drawRect(
-                        color = palette.sunbeamTint,
-                        topLeft = Offset(x, -diag),
-                        size = Size(stripeWidth, diag * 3f),
-                    )
-                    x += stripePeriod
+    Box(modifier = modifier.clipToBounds()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (!isNight) {
+                        val driftDp = driftState?.value ?: 0f
+                        translationX = driftDp.dp.toPx()
+                        translationY = (driftDp * 0.6f).dp.toPx()
+                    }
+                },
+        ) {
+            if (!isNight) {
+                val stripePeriod = 210.dp.toPx()
+                val stripeWidth = 58.dp.toPx()
+                val diag = hypot(size.width, size.height)
+                withTransform({
+                    rotate(degrees = -28f, pivot = Offset(size.width * 0.5f, size.height * 0.5f))
+                }) {
+                    var x = -diag
+                    while (x < diag * 2f) {
+                        drawRect(
+                            color = palette.sunbeamTint,
+                            topLeft = Offset(x, -diag),
+                            size = Size(stripeWidth, diag * 3f),
+                        )
+                        x += stripePeriod
+                    }
                 }
-            }
-        } else {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x14F0C667), Color.Transparent),
-                    center = Offset(size.width * 0.22f, size.height * 0.28f),
+            } else {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x14F0C667), Color.Transparent),
+                        center = Offset(size.width * 0.22f, size.height * 0.28f),
+                        radius = size.maxDimension * 0.45f,
+                    ),
                     radius = size.maxDimension * 0.45f,
-                ),
-                radius = size.maxDimension * 0.45f,
-                center = Offset(size.width * 0.22f, size.height * 0.28f),
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0x1A7A98FF), Color.Transparent),
-                    center = Offset(size.width * 0.78f, size.height * 0.72f),
+                    center = Offset(size.width * 0.22f, size.height * 0.28f),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x1A7A98FF), Color.Transparent),
+                        center = Offset(size.width * 0.78f, size.height * 0.72f),
+                        radius = size.maxDimension * 0.48f,
+                    ),
                     radius = size.maxDimension * 0.48f,
-                ),
-                radius = size.maxDimension * 0.48f,
-                center = Offset(size.width * 0.78f, size.height * 0.72f),
-            )
+                    center = Offset(size.width * 0.78f, size.height * 0.72f),
+                )
+            }
         }
     }
+}
+
+private enum class DockLayoutMode {
+    PhonePortrait,
+    LandscapeTwoRow,
+    TabletSingleRow,
 }
 
 @Composable
 private fun ConsoleDock(
     uiState: LaterUiState,
-    isWide: Boolean,
+    dockMode: DockLayoutMode,
     isReducedMotion: Boolean,
     onDoSomething: () -> Unit,
     onToggleProductivity: () -> Unit,
@@ -441,103 +465,173 @@ private fun ConsoleDock(
             .clip(dockShape)
             .background(palette.surface)
             .border(1.dp, palette.hairline, dockShape)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(
+                horizontal = 14.dp,
+                vertical = if (dockMode == DockLayoutMode.LandscapeTwoRow) 10.dp else 14.dp,
+            ),
     ) {
-        if (isWide) {
-            // Single Dieter-Rams horizontal instrument bar on tablets / landscape
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                DoSomethingButton(
-                    label = uiState.taskLabel,
-                    percentText = uiState.taskPercentText,
-                    progress = uiState.taskProgress,
-                    progressVisible = uiState.taskProgressVisible,
-                    progressDurationMs = uiState.taskDurationMs,
-                    mistPulseId = uiState.taskMistPulseId,
-                    isReducedMotion = isReducedMotion,
-                    onClick = onDoSomething,
-                    modifier = Modifier.weight(1.15f),
-                )
-
-                DockVerticalDivider()
-
-                ProductivityGravitySwitch(
-                    isOn = uiState.prodOn,
-                    isTilting = uiState.prodTilting,
-                    isSlidingBack = uiState.prodSlidingBack,
-                    isReducedMotion = isReducedMotion,
-                    onToggle = onToggleProductivity,
-                )
-
-                DockVerticalDivider()
-
-                UrgencyHydraulicSlider(
-                    value = uiState.urgencyValue,
-                    onDragStart = onUrgencyDragStart,
-                    onValueChange = onUrgencyChanged,
-                    onDragEnd = onUrgencyDragEnd,
-                    modifier = Modifier.weight(1.1f),
-                )
-
-                DockVerticalDivider()
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NapModeButton(isNight = uiState.isNightMode, onToggle = onToggleNapMode)
-                    AchieveButton(onAchieve = onAchieve)
-                }
-            }
-        } else {
-            // Ergonomic 3-row phone dock with generous 48dp+ touch targets
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                DoSomethingButton(
-                    label = uiState.taskLabel,
-                    percentText = uiState.taskPercentText,
-                    progress = uiState.taskProgress,
-                    progressVisible = uiState.taskProgressVisible,
-                    progressDurationMs = uiState.taskDurationMs,
-                    mistPulseId = uiState.taskMistPulseId,
-                    isReducedMotion = isReducedMotion,
-                    onClick = onDoSomething,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                ProductivityGravitySwitch(
-                    isOn = uiState.prodOn,
-                    isTilting = uiState.prodTilting,
-                    isSlidingBack = uiState.prodSlidingBack,
-                    isReducedMotion = isReducedMotion,
-                    onToggle = onToggleProductivity,
-                    spreadLayout = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                UrgencyHydraulicSlider(
-                    value = uiState.urgencyValue,
-                    onDragStart = onUrgencyDragStart,
-                    onValueChange = onUrgencyChanged,
-                    onDragEnd = onUrgencyDragEnd,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
+        when (dockMode) {
+            DockLayoutMode.TabletSingleRow -> {
+                // Single Dieter-Rams horizontal instrument bar on expanded tablets (>= 840dp)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    NapModeButton(
-                        isNight = uiState.isNightMode,
-                        onToggle = onToggleNapMode,
-                        modifier = Modifier.weight(1f),
+                    DoSomethingButton(
+                        label = uiState.taskLabel,
+                        percentText = uiState.taskPercentText,
+                        progress = uiState.taskProgress,
+                        progressVisible = uiState.taskProgressVisible,
+                        progressDurationMs = uiState.taskDurationMs,
+                        mistPulseId = uiState.taskMistPulseId,
+                        isReducedMotion = isReducedMotion,
+                        onClick = onDoSomething,
+                        modifier = Modifier.weight(1.45f),
                     )
-                    AchieveButton(
-                        onAchieve = onAchieve,
-                        modifier = Modifier.weight(1f),
+
+                    DockVerticalDivider()
+
+                    ProductivityGravitySwitch(
+                        isOn = uiState.prodOn,
+                        isTilting = uiState.prodTilting,
+                        isSlidingBack = uiState.prodSlidingBack,
+                        isReducedMotion = isReducedMotion,
+                        onToggle = onToggleProductivity,
                     )
+
+                    DockVerticalDivider()
+
+                    UrgencyHydraulicSlider(
+                        value = uiState.urgencyValue,
+                        onDragStart = onUrgencyDragStart,
+                        onValueChange = onUrgencyChanged,
+                        onDragEnd = onUrgencyDragEnd,
+                        modifier = Modifier.weight(1.0f),
+                    )
+
+                    DockVerticalDivider()
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NapModeButton(isNight = uiState.isNightMode, onToggle = onToggleNapMode)
+                        AchieveButton(onAchieve = onAchieve)
+                    }
+                }
+            }
+
+            DockLayoutMode.LandscapeTwoRow -> {
+                // Compact 2-row landscape dock (560-839dp) so "Second thoughts 58%" never clips
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        DoSomethingButton(
+                            label = uiState.taskLabel,
+                            percentText = uiState.taskPercentText,
+                            progress = uiState.taskProgress,
+                            progressVisible = uiState.taskProgressVisible,
+                            progressDurationMs = uiState.taskDurationMs,
+                            mistPulseId = uiState.taskMistPulseId,
+                            isReducedMotion = isReducedMotion,
+                            onClick = onDoSomething,
+                            modifier = Modifier.weight(1.15f),
+                        )
+
+                        DockVerticalDivider()
+
+                        UrgencyHydraulicSlider(
+                            value = uiState.urgencyValue,
+                            onDragStart = onUrgencyDragStart,
+                            onValueChange = onUrgencyChanged,
+                            onDragEnd = onUrgencyDragEnd,
+                            modifier = Modifier.weight(1.0f),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ProductivityGravitySwitch(
+                            isOn = uiState.prodOn,
+                            isTilting = uiState.prodTilting,
+                            isSlidingBack = uiState.prodSlidingBack,
+                            isReducedMotion = isReducedMotion,
+                            onToggle = onToggleProductivity,
+                            spreadLayout = true,
+                            modifier = Modifier.weight(1.1f),
+                        )
+
+                        NapModeButton(
+                            isNight = uiState.isNightMode,
+                            onToggle = onToggleNapMode,
+                            modifier = Modifier.weight(0.95f),
+                        )
+
+                        AchieveButton(
+                            onAchieve = onAchieve,
+                            modifier = Modifier.weight(0.95f),
+                        )
+                    }
+                }
+            }
+
+            DockLayoutMode.PhonePortrait -> {
+                // Ergonomic portrait phone dock with generous 48dp+ touch targets
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    DoSomethingButton(
+                        label = uiState.taskLabel,
+                        percentText = uiState.taskPercentText,
+                        progress = uiState.taskProgress,
+                        progressVisible = uiState.taskProgressVisible,
+                        progressDurationMs = uiState.taskDurationMs,
+                        mistPulseId = uiState.taskMistPulseId,
+                        isReducedMotion = isReducedMotion,
+                        onClick = onDoSomething,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    ProductivityGravitySwitch(
+                        isOn = uiState.prodOn,
+                        isTilting = uiState.prodTilting,
+                        isSlidingBack = uiState.prodSlidingBack,
+                        isReducedMotion = isReducedMotion,
+                        onToggle = onToggleProductivity,
+                        spreadLayout = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    UrgencyHydraulicSlider(
+                        value = uiState.urgencyValue,
+                        onDragStart = onUrgencyDragStart,
+                        onValueChange = onUrgencyChanged,
+                        onDragEnd = onUrgencyDragEnd,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        NapModeButton(
+                            isNight = uiState.isNightMode,
+                            onToggle = onToggleNapMode,
+                            modifier = Modifier.weight(1f),
+                        )
+                        AchieveButton(
+                            onAchieve = onAchieve,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }

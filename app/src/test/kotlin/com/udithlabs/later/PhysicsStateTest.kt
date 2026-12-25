@@ -138,6 +138,52 @@ class PhysicsStateTest {
     }
 
     @Test
+    fun dragVelocityMatchesAcross60HzAnd120HzDisplays() {
+        val orb60 = OrbPhysicsState().apply {
+            updateSize(720f)
+            wake(0L)
+            dragging = true
+            dragTX = 120f
+            dragTY = 0f
+        }
+        val orb120 = OrbPhysicsState().apply {
+            updateSize(720f)
+            wake(0L)
+            dragging = true
+            dragTX = 120f
+            dragTY = 0f
+        }
+
+        // Advance both orbs by ~100ms (6 frames at 60Hz vs 12 frames at 120Hz)
+        for (step in 1..6) {
+            orb60.step(step * 16L, false, {}, {}, {}, {})
+        }
+        for (step in 1..12) {
+            orb120.step(step * 8L, false, {}, {}, {}, {})
+        }
+
+        assertEquals("Drag position should match at 60Hz vs 120Hz", orb60.x, orb120.x, 3.0f)
+        assertEquals("Normalized drag velocity should match at 60Hz vs 120Hz", orb60.vx, orb120.vx, 2.5f)
+    }
+
+    @Test
+    fun urgencyTremorRemainsSmoothAtHighUptime() {
+        val orb = OrbPhysicsState().apply {
+            updateSize(720f)
+            wake(0L)
+            urgency = 100f
+        }
+        // Simulate 10 days of device uptime (~864,000,000 ms) where 32-bit Float would quantize ms
+        val tenDaysMs = 10L * 24L * 3600L * 1000L
+        orb.wake(tenDaysMs)
+        orb.step(tenDaysMs + 16L, false, {}, {}, {}, {})
+        val r1 = orb.radii.copyOf()
+        orb.step(tenDaysMs + 32L, false, {}, {}, {}, {})
+        val changed = (0 until OrbPhysicsState.POINTS).any { abs(orb.radii[it] - r1[it]) > 0.0005f }
+        assertTrue("Urgency tremor should still evolve smoothly after 10 days of uptime", changed)
+    }
+
+    @Test
     fun foleySynthProducesBoundedNonSilentPcmSamples() {
         val engine = FoleyAudioEngine(initialEnabled = false)
         try {
@@ -149,7 +195,10 @@ class PhysicsStateTest {
                 if (a > peak) peak = a
             }
             assertTrue("Squish PCM should not be silent (peak=$peak)", peak > 1_500)
-            assertTrue("Squish PCM should stay cleanly below clipping (peak=$peak)", peak < Short.MAX_VALUE)
+            assertTrue(
+                "Squish PCM should stay below the 0.98 limiter ceiling (peak=$peak)",
+                peak < (0.98 * Short.MAX_VALUE).toInt(),
+            )
         } finally {
             engine.release()
         }

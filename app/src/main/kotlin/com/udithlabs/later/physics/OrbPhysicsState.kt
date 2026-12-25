@@ -23,8 +23,6 @@ data class DishRipple(
     val speed: Float,
 )
 
-private data class GazeSample(val tMs: Long, val nx: Float, val ny: Float)
-
 /**
  * Allocation-free 32-point coupled soft-body orb physics engine for Compose Canvas.
  * Supports viscous honey drag-chase, 240ms delayed lazy gaze, dish splash ripples,
@@ -70,7 +68,12 @@ class OrbPhysicsState {
     var lastActiveMs: Long = 0L
     var lastFrameMs: Long = 0L
 
-    private val gazeQueue = ArrayDeque<GazeSample>(40)
+    // Primitive ring buffer for 240ms delayed gaze (zero per-sample allocations)
+    private val gazeTimes = LongArray(GAZE_CAP)
+    private val gazeXs = FloatArray(GAZE_CAP)
+    private val gazeYs = FloatArray(GAZE_CAP)
+    private var gazeHead: Int = 0
+    private var gazeCount: Int = 0
     private var lastGazeSampleMs: Long = 0L
     var lazyLookX: Float = 0f
     var lazyLookY: Float = 0f
@@ -104,8 +107,15 @@ class OrbPhysicsState {
     fun recordGaze(nx: Float, ny: Float, nowMs: Long) {
         if (nowMs - lastGazeSampleMs >= 16L) {
             lastGazeSampleMs = nowMs
-            gazeQueue.addLast(GazeSample(nowMs, nx.coerceIn(-1f, 1f), ny.coerceIn(-1f, 1f)))
-            if (gazeQueue.size > 40) gazeQueue.removeFirst()
+            val tail = (gazeHead + gazeCount) % GAZE_CAP
+            gazeTimes[tail] = nowMs
+            gazeXs[tail] = nx.coerceIn(-1f, 1f)
+            gazeYs[tail] = ny.coerceIn(-1f, 1f)
+            if (gazeCount == GAZE_CAP) {
+                gazeHead = (gazeHead + 1) % GAZE_CAP
+            } else {
+                gazeCount++
+            }
         }
     }
 
@@ -221,19 +231,22 @@ class OrbPhysicsState {
         val targetSleep = if (idleMs > 10_500L && !dragging && urgency < 2f) 1f else 0f
         sleepiness += (targetSleep - sleepiness) * 0.025f * dt
 
-        while (gazeQueue.isNotEmpty() && nowMs - gazeQueue.first().tMs >= 240L) {
-            val sample = gazeQueue.removeFirst()
-            lazyLookX = sample.nx
-            lazyLookY = sample.ny
+        while (gazeCount > 0 && nowMs - gazeTimes[gazeHead] >= 240L) {
+            lazyLookX = gazeXs[gazeHead]
+            lazyLookY = gazeYs[gazeHead]
+            gazeHead = (gazeHead + 1) % GAZE_CAP
+            gazeCount--
         }
 
         // Viscous honey drag-chase or center-of-mass spring return
         if (dragging) {
             val k = 1f - 0.65f.pow(dt)
-            vx = (dragTX - x) * k
-            vy = (dragTY - y) * k
-            x += vx
-            y += vy
+            val dx = (dragTX - x) * k
+            val dy = (dragTY - y) * k
+            vx = dx / dt
+            vy = dy / dt
+            x += dx
+            y += dy
 
             val stretchDist = hypot(x, y)
             if (dragMoved && abs(stretchDist - lastCreakDist) >= (sizePx * 0.05f).coerceAtLeast(14f) &&
@@ -291,7 +304,7 @@ class OrbPhysicsState {
             }
             val stretch = min(0.14f, speedMagNorm * 0.016f) * cos(2f * (a - moveAngle))
             val tremor = if (urgencyJitter > 0f && !isReducedMotion) {
-                sin(nowMs * 0.04f + i * 2.1f) * 0.022f * urgencyJitter
+                sin(nowMs.toDouble() * 0.04 + i * 2.1).toFloat() * 0.022f * urgencyJitter
             } else {
                 0f
             }
@@ -354,5 +367,6 @@ class OrbPhysicsState {
 
     companion object {
         const val POINTS = 32
+        private const val GAZE_CAP = 40
     }
 }
