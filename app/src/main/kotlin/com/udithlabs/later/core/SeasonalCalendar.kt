@@ -52,7 +52,19 @@ object SeasonalCalendar {
         return nov1.plusDays(offset.toLong() + 21L)
     }
 
+    @Volatile
+    private var cachedDayResult: Pair<LocalDate, SeasonalEvent?>? = null
+
     fun getActive(today: LocalDate = LocalDate.now()): SeasonalEvent? {
+        cachedDayResult?.let { (cachedDate, cachedEvent) ->
+            if (cachedDate == today) return cachedEvent
+        }
+        val computed = computeActive(today)
+        cachedDayResult = today to computed
+        return computed
+    }
+
+    private fun computeActive(today: LocalDate): SeasonalEvent? {
         val y = today.year
         val specs = mutableListOf(
             HolidaySpec(

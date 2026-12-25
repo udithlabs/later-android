@@ -10,6 +10,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -28,60 +29,70 @@ class FoleyAudioEngine(initialEnabled: Boolean = true) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val activeTracks = ConcurrentLinkedQueue<AudioTrack>()
+    private val playbackGeneration = AtomicInteger(0)
 
     fun squish(intensity: Float = 1f) {
         if (!enabled) return
+        val gen = playbackGeneration.get()
         scope.launch {
-            val amt = intensity.coerceIn(0.5f, 1.35f)
-            val jitter = 0.92 + Random.nextDouble() * 0.16
-            val durSec = 0.24
-            val n = (SAMPLE_RATE * durSec).toInt()
-            val out = ShortArray(n)
-
-            val lpf = BiquadFilter()
-            val bpf = BiquadFilter()
-            var phase = 0.0
-
-            for (i in 0 until n) {
-                val t = i.toDouble() / SAMPLE_RATE
-
-                // Membrane pitch bend: 132Hz -> 248Hz (42ms) -> 76Hz (210ms)
-                val freq = if (t < 0.042) {
-                    expLerp(132.0 * jitter, 248.0 * jitter * amt, t / 0.042)
-                } else {
-                    expLerp(248.0 * jitter * amt, 76.0 * jitter, ((t - 0.042) / 0.168).coerceIn(0.0, 1.0))
-                }
-                phase += freq / SAMPLE_RATE
-                val tri = 4.0 * kotlin.math.abs((phase % 1.0) - 0.5) - 1.0
-
-                val lpfCut = expLerp(980.0 * jitter, 240.0, (t / 0.20).coerceIn(0.0, 1.0))
-                if (i % 16 == 0) lpf.setLowPass(lpfCut, 4.2)
-                val bodyEnv = envAttackDecay(t, 0.016, 0.22)
-                val body = lpf.process(tri) * bodyEnv * 0.42 * amt
-
-                // Juicy wet-air squelch noise puff
-                var squelch = 0.0
-                if (t < 0.145) {
-                    val bpfFreq = if (t < 0.065) {
-                        expLerp(1450.0 * jitter, 540.0 * jitter, t / 0.065)
-                    } else {
-                        expLerp(540.0 * jitter, 860.0 * jitter, ((t - 0.065) / 0.065).coerceIn(0.0, 1.0))
-                    }
-                    if (i % 16 == 0) bpf.setBandPass(bpfFreq, 5.4)
-                    val white = Random.nextDouble() * 2.0 - 1.0
-                    val noiseEnv = envAttackDecay(t, 0.018, 0.14)
-                    squelch = bpf.process(white) * noiseEnv * 0.34 * amt
-                }
-
-                out[i] = floatToPcm16(body + squelch)
-            }
-            playPcm(out, durSec)
+            if (!enabled || playbackGeneration.get() != gen) return@launch
+            val out = synthesizeSquishPcm(intensity)
+            playPcm(out, 0.24, gen)
         }
+    }
+
+    internal fun synthesizeSquishPcm(intensity: Float = 1f): ShortArray {
+        val amt = intensity.coerceIn(0.5f, 1.35f)
+        val jitter = 0.92 + Random.nextDouble() * 0.16
+        val durSec = 0.24
+        val n = (SAMPLE_RATE * durSec).toInt()
+        val out = ShortArray(n)
+
+        val lpf = BiquadFilter()
+        val bpf = BiquadFilter()
+        var phase = 0.0
+
+        for (i in 0 until n) {
+            val t = i.toDouble() / SAMPLE_RATE
+
+            // Membrane pitch bend: 132Hz -> 248Hz (42ms) -> 76Hz (210ms)
+            val freq = if (t < 0.042) {
+                expLerp(132.0 * jitter, 248.0 * jitter * amt, t / 0.042)
+            } else {
+                expLerp(248.0 * jitter * amt, 76.0 * jitter, ((t - 0.042) / 0.168).coerceIn(0.0, 1.0))
+            }
+            phase += freq / SAMPLE_RATE
+            val tri = 4.0 * kotlin.math.abs((phase % 1.0) - 0.5) - 1.0
+
+            val lpfCut = expLerp(980.0 * jitter, 240.0, (t / 0.20).coerceIn(0.0, 1.0))
+            if (i % 16 == 0) lpf.setLowPass(lpfCut, 4.2)
+            val bodyEnv = envAttackDecay(t, 0.016, 0.22)
+            val body = lpf.process(tri) * bodyEnv * 0.42 * amt
+
+            // Juicy wet-air squelch noise puff
+            var squelch = 0.0
+            if (t < 0.145) {
+                val bpfFreq = if (t < 0.065) {
+                    expLerp(1450.0 * jitter, 540.0 * jitter, t / 0.065)
+                } else {
+                    expLerp(540.0 * jitter, 860.0 * jitter, ((t - 0.065) / 0.065).coerceIn(0.0, 1.0))
+                }
+                if (i % 16 == 0) bpf.setBandPass(bpfFreq, 5.4)
+                val white = Random.nextDouble() * 2.0 - 1.0
+                val noiseEnv = envAttackDecay(t, 0.018, 0.14)
+                squelch = bpf.process(white) * noiseEnv * 0.34 * amt
+            }
+
+            out[i] = floatToPcm16(body + squelch)
+        }
+        return out
     }
 
     fun creak(stretch: Float = 0.5f) {
         if (!enabled) return
+        val gen = playbackGeneration.get()
         scope.launch {
+            if (!enabled || playbackGeneration.get() != gen) return@launch
             val s = stretch.coerceIn(0f, 1f).toDouble()
             val grains = 5 + Random.nextInt(3)
             val offsets = DoubleArray(grains)
@@ -116,13 +127,15 @@ class FoleyAudioEngine(initialEnabled: Boolean = true) {
             }
 
             val out = ShortArray(n) { floatToPcm16(mix[it]) }
-            playPcm(out, durSec)
+            playPcm(out, durSec, gen)
         }
     }
 
     fun boing(strength: Float = 1f) {
         if (!enabled) return
+        val gen = playbackGeneration.get()
         scope.launch {
+            if (!enabled || playbackGeneration.get() != gen) return@launch
             val amt = strength.coerceIn(0.55f, 1.4f).toDouble()
             val jitter = 0.94 + Random.nextDouble() * 0.12
             val durSec = 0.46
@@ -148,7 +161,7 @@ class FoleyAudioEngine(initialEnabled: Boolean = true) {
                 val env = envAttackDecay(t, 0.018, 0.44)
                 out[i] = floatToPcm16(lpf.process(sig) * env * 0.46 * amt)
             }
-            playPcm(out, durSec)
+            playPcm(out, durSec, gen)
         }
     }
 
@@ -167,20 +180,24 @@ class FoleyAudioEngine(initialEnabled: Boolean = true) {
 
     fun fizzle() {
         if (!enabled) return
+        val gen = playbackGeneration.get()
         scope.launch {
+            if (!enabled || playbackGeneration.get() != gen) return@launch
             val durSec = 0.44
             val n = (SAMPLE_RATE * durSec).toInt()
             val mix = DoubleArray(n)
             renderToneInto(mix, 0.0, 310.0, 196.0, 0.26, Wave.SINE, 0.24)
             renderToneInto(mix, 0.09, 220.0, 164.0, 0.32, Wave.SINE, 0.21)
             val out = ShortArray(n) { floatToPcm16(mix[it]) }
-            playPcm(out, durSec)
+            playPcm(out, durSec, gen)
         }
     }
 
     fun nap(toNight: Boolean) {
         if (!enabled) return
+        val gen = playbackGeneration.get()
         scope.launch {
+            if (!enabled || playbackGeneration.get() != gen) return@launch
             val durSec = 0.70
             val n = (SAMPLE_RATE * durSec).toInt()
             val mix = DoubleArray(n)
@@ -192,11 +209,12 @@ class FoleyAudioEngine(initialEnabled: Boolean = true) {
                 renderToneInto(mix, 0.12, 330.0, 392.0, 0.52, Wave.SINE, 0.19)
             }
             val out = ShortArray(n) { floatToPcm16(mix[it]) }
-            playPcm(out, durSec)
+            playPcm(out, durSec, gen)
         }
     }
 
     fun stopAll() {
+        playbackGeneration.incrementAndGet()
         while (true) {
             val track = activeTracks.poll() ?: break
             safeRelease(track)
@@ -212,12 +230,14 @@ class FoleyAudioEngine(initialEnabled: Boolean = true) {
 
     private fun playSimpleTone(startHz: Double, endHz: Double, durSec: Double, wave: Wave, gain: Double) {
         if (!enabled) return
+        val gen = playbackGeneration.get()
         scope.launch {
+            if (!enabled || playbackGeneration.get() != gen) return@launch
             val n = (SAMPLE_RATE * (durSec + 0.02)).toInt()
             val mix = DoubleArray(n)
             renderToneInto(mix, 0.0, startHz, endHz, durSec, wave, gain)
             val out = ShortArray(n) { floatToPcm16(mix[it]) }
-            playPcm(out, durSec + 0.02)
+            playPcm(out, durSec + 0.02, gen)
         }
     }
 
@@ -249,8 +269,8 @@ class FoleyAudioEngine(initialEnabled: Boolean = true) {
         }
     }
 
-    private suspend fun playPcm(samples: ShortArray, durSec: Double) {
-        if (!enabled) return
+    private suspend fun playPcm(samples: ShortArray, durSec: Double, gen: Int) {
+        if (!enabled || playbackGeneration.get() != gen) return
         // Cap concurrent static AudioTracks to avoid exhausting native audio mixer slots
         while (activeTracks.size >= MAX_CONCURRENT_VOICES) {
             val oldest = activeTracks.poll() ?: break
@@ -272,7 +292,7 @@ class FoleyAudioEngine(initialEnabled: Boolean = true) {
             AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setUsage(AudioAttributes.USAGE_GAME)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build(),
                 )
@@ -292,13 +312,22 @@ class FoleyAudioEngine(initialEnabled: Boolean = true) {
 
         var addedToActive = false
         try {
-            if (track.state != AudioTrack.STATE_INITIALIZED) {
-                safeRelease(track)
+            // MODE_STATIC starts in STATE_NO_STATIC_DATA until write() populates the buffer;
+            // only STATE_UNINITIALIZED indicates native construction failure before write().
+            if (track.state == AudioTrack.STATE_UNINITIALIZED) {
                 return
             }
-            track.write(paddedSamples, 0, paddedSamples.size)
+            val written = track.write(paddedSamples, 0, paddedSamples.size)
+            if (written <= 0 || track.state != AudioTrack.STATE_INITIALIZED ||
+                !enabled || playbackGeneration.get() != gen
+            ) {
+                return
+            }
             activeTracks.add(track)
             addedToActive = true
+            if (!enabled || playbackGeneration.get() != gen) {
+                return
+            }
             track.play()
             delay((durSec * 1000).toLong() + 45L)
         } catch (_: Throwable) {

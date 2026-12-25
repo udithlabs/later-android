@@ -40,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -330,7 +331,10 @@ fun DoSomethingButton(
 
     val mistAlpha = remember { Animatable(0f) }
     val mistScale = remember { Animatable(0.85f) }
+    var lastHandledMistId by remember { mutableIntStateOf(mistPulseId) }
     LaunchedEffect(mistPulseId) {
+        if (mistPulseId == lastHandledMistId) return@LaunchedEffect
+        lastHandledMistId = mistPulseId
         if (mistPulseId == 0 || isReducedMotion) return@LaunchedEffect
         mistAlpha.snapTo(0.85f)
         mistScale.snapTo(0.85f)
@@ -592,7 +596,7 @@ fun UrgencyHydraulicSlider(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .height(48.dp)
                 .onSizeChanged { sz -> trackWidthPx = sz.width.coerceAtLeast(1).toFloat() }
                 .semantics {
                     contentDescription = "Urgency slider, ${pct.roundToInt()} percent"

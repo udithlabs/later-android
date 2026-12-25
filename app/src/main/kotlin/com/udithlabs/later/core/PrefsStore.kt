@@ -2,14 +2,22 @@ package com.udithlabs.later.core
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import androidx.core.content.edit
 
 class PrefsStore(context: Context) {
+    private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     var isNightMode: Boolean
-        get() = prefs.getBoolean(KEY_NIGHT_MODE, false)
+        get() {
+            if (!prefs.contains(KEY_NIGHT_MODE)) {
+                val nightMask = appContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                return nightMask == Configuration.UI_MODE_NIGHT_YES
+            }
+            return prefs.getBoolean(KEY_NIGHT_MODE, false)
+        }
         set(value) {
             prefs.edit { putBoolean(KEY_NIGHT_MODE, value) }
         }

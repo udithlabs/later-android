@@ -1,12 +1,14 @@
 package com.udithlabs.later
 
 import androidx.compose.ui.graphics.Color
+import com.udithlabs.later.core.FoleyAudioEngine
 import com.udithlabs.later.physics.ConfettiPhysicsState
 import com.udithlabs.later.physics.OrbPhysicsState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.math.hypot
 
 class PhysicsStateTest {
@@ -133,5 +135,23 @@ class PhysicsStateTest {
         assertTrue("Confetti should land before fading", landedObserved)
         assertTrue("All confetti should fade and clear", confetti.pieces.isEmpty())
         assertFalse("Confetti loop must halt at 0 FPS once cleared", confetti.isRunning)
+    }
+
+    @Test
+    fun foleySynthProducesBoundedNonSilentPcmSamples() {
+        val engine = FoleyAudioEngine(initialEnabled = false)
+        try {
+            val pcm = engine.synthesizeSquishPcm(intensity = 1.0f)
+            assertTrue("Squish PCM should have ~0.24s of 44.1kHz samples", pcm.size in 10_000..11_000)
+            var peak = 0
+            for (s in pcm) {
+                val a = abs(s.toInt())
+                if (a > peak) peak = a
+            }
+            assertTrue("Squish PCM should not be silent (peak=$peak)", peak > 1_500)
+            assertTrue("Squish PCM should stay cleanly below clipping (peak=$peak)", peak < Short.MAX_VALUE)
+        } finally {
+            engine.release()
+        }
     }
 }

@@ -39,8 +39,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +64,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
@@ -127,13 +130,16 @@ fun LaterScreen(
         label = "chromeDozeAlpha",
     )
 
-    // Circular iris wave animation overlay when Nap Mode toggles
+    // Circular iris wave animation overlay when Nap Mode toggles (skip replay on rotation)
     val irisProgress = remember { Animatable(1f) }
     var irisColor by remember { mutableStateOf(Color.Transparent) }
     var irisOrigin by remember { mutableStateOf(Offset.Unspecified) }
+    var lastHandledIrisId by remember { mutableLongStateOf(uiState.irisRequest.id) }
 
     LaunchedEffect(uiState.irisRequest.id) {
         val req = uiState.irisRequest
+        if (req.id == lastHandledIrisId) return@LaunchedEffect
+        lastHandledIrisId = req.id
         if (req.id == 0L || isReducedMotion) return@LaunchedEffect
         irisOrigin = req.origin
         irisColor = if (req.toNight) NightLaterPalette.bg else DayLaterPalette.bg
@@ -169,16 +175,11 @@ fun LaterScreen(
         ) {
             val isWide = maxWidth >= 720.dp
             val isCompactWidth = maxWidth < 380.dp
-            val dishSize = if (isWide) {
-                min(maxHeight * 0.50f, 360.dp)
-            } else {
-                min(maxWidth * 0.78f, min(maxHeight * 0.42f, 330.dp))
-            }
 
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
                     .widthIn(max = 960.dp)
+                    .fillMaxSize()
                     .align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
@@ -216,52 +217,66 @@ fun LaterScreen(
                 }
 
                 // Centerpiece: Recessed Stone Dish + Viscous Lazy Orb + Deadpan Status
-                Column(
+                // Measures actual remaining height so the status line is never clipped on short/landscape screens
+                BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                    contentAlignment = Alignment.Center,
                 ) {
-                    OrbDishStage(
-                        orb = orb,
-                        isForeground = isForeground,
-                        isReducedMotion = isReducedMotion,
-                        onWake = onOrbWake,
-                        onPoke = onOrbPoke,
-                        onSplash = onDishSplash,
-                        onDragStart = onOrbDragStart,
-                        onStretchCreak = onOrbStretchCreak,
-                        onRimBoing = onOrbRimBoing,
-                        onReleaseAfterDrag = onOrbReleaseAfterDrag,
-                        onEnterDeepSleep = onOrbEnterDeepSleep,
-                        onReducedMotionPause = onOrbReducedMotionPause,
-                        modifier = Modifier.size(dishSize),
-                    )
+                    val tightHeight = maxHeight < 250.dp
+                    val statusGap = if (tightHeight) 8.dp else 16.dp
+                    val reservedStatusHeight = if (tightHeight) 62.dp else 72.dp
+                    val maxDishCap = if (isWide) 350.dp else 326.dp
+                    val availHeightForDish = (maxHeight - reservedStatusHeight).coerceAtLeast(96.dp)
+                    val dishSize = min(min(maxWidth * 0.80f, availHeightForDish), maxDishCap)
 
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    AnimatedContent(
-                        targetState = uiState.statusText,
-                        transitionSpec = {
-                            fadeIn(tween(if (isReducedMotion) 100 else 280)) togetherWith
-                                fadeOut(tween(if (isReducedMotion) 80 else 160))
-                        },
-                        label = "statusLine",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    ) { text ->
-                        Text(
-                            text = text,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = palette.inkMuted,
-                            textAlign = TextAlign.Center,
-                            minLines = 2,
-                            maxLines = 2,
-                            modifier = Modifier.fillMaxWidth(),
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        OrbDishStage(
+                            orb = orb,
+                            isForeground = isForeground,
+                            isReducedMotion = isReducedMotion,
+                            onWake = onOrbWake,
+                            onPoke = onOrbPoke,
+                            onSplash = onDishSplash,
+                            onDragStart = onOrbDragStart,
+                            onStretchCreak = onOrbStretchCreak,
+                            onRimBoing = onOrbRimBoing,
+                            onReleaseAfterDrag = onOrbReleaseAfterDrag,
+                            onEnterDeepSleep = onOrbEnterDeepSleep,
+                            onReducedMotionPause = onOrbReducedMotionPause,
+                            modifier = Modifier.size(dishSize),
                         )
+
+                        Spacer(modifier = Modifier.height(statusGap))
+
+                        AnimatedContent(
+                            targetState = uiState.statusText,
+                            transitionSpec = {
+                                fadeIn(tween(if (isReducedMotion) 100 else 280)) togetherWith
+                                    fadeOut(tween(if (isReducedMotion) 80 else 160))
+                            },
+                            label = "statusLine",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        ) { text ->
+                            Text(
+                                text = text,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = palette.inkMuted,
+                                textAlign = TextAlign.Center,
+                                minLines = 2,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
 
@@ -337,9 +352,10 @@ private fun AmbientRoomLayer(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLaterPalette.current
-    val driftPx: Float = if (shouldAnimate) {
+    // Keep as State<Float> so drift is read strictly inside Canvas draw phase (zero per-frame recompositions)
+    val driftState: State<Float>? = if (shouldAnimate) {
         val infinite = rememberInfiniteTransition(label = "sunbeamDrift")
-        val value by infinite.animateFloat(
+        infinite.animateFloat(
             initialValue = -22f,
             targetValue = 28f,
             animationSpec = infiniteRepeatable(
@@ -348,13 +364,13 @@ private fun AmbientRoomLayer(
             ),
             label = "sunbeamOffset",
         )
-        value
     } else {
-        0f
+        null
     }
 
     Canvas(modifier = modifier) {
         if (!isNight) {
+            val driftPx = driftState?.value ?: 0f
             val stripePeriod = 210.dp.toPx()
             val stripeWidth = 58.dp.toPx()
             val diag = hypot(size.width, size.height)

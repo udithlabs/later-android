@@ -151,12 +151,17 @@ class LaterViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onForeground() {
-        if (!isForeground) {
+        val wasBackgrounded = !isForeground
+        if (wasBackgrounded) {
             foregroundStartMs = SystemClock.elapsedRealtime()
         }
         isForeground = true
-        startClock()
-        wakeOrb()
+        if (clockJob?.isActive != true) {
+            startClock()
+        }
+        if (wasBackgrounded) {
+            wakeOrb()
+        }
         confetti.resumeIfNeeded()
     }
 
@@ -220,14 +225,17 @@ class LaterViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------------------
 
     fun setStatus(text: String, delayMs: Long = 0L) {
-        if (text.isBlank() || text == lastStatusText) return
-        lastStatusText = text
+        if (text.isBlank()) return
         statusJob?.cancel()
         if (delayMs <= 0L) {
+            if (text == lastStatusText) return
+            lastStatusText = text
             _uiState.update { it.copy(statusText = text) }
         } else {
             statusJob = viewModelScope.launch {
                 delay(delayMs)
+                if (text == lastStatusText) return@launch
+                lastStatusText = text
                 _uiState.update { it.copy(statusText = text) }
             }
         }

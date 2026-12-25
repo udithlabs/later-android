@@ -1,6 +1,7 @@
 package com.udithlabs.later
 
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -11,10 +12,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.udithlabs.later.ui.LaterScreen
 import com.udithlabs.later.ui.LaterViewModel
@@ -22,37 +20,29 @@ import com.udithlabs.later.ui.theme.LaterTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: LaterViewModel by viewModels()
+    private var isForeground by mutableStateOf(true)
+    private var reducedMotion by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Route hardware volume keys to Media stream so users adjust foley volume naturally
+        volumeControlStream = AudioManager.STREAM_MUSIC
+
         val initialNight = viewModel.uiState.value.isNightMode
         applyEdgeToEdgeBars(isNight = initialNight)
         window.decorView.setBackgroundColor(if (initialNight) 0xFF131822.toInt() else 0xFFE5E9E2.toInt())
-        viewModel.updateReducedMotion(isSystemReducedMotion())
+        reducedMotion = isSystemReducedMotion()
+        viewModel.updateReducedMotion(reducedMotion)
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-            var isForeground by remember { mutableStateOf(true) }
-            var reducedMotion by remember { mutableStateOf(isSystemReducedMotion()) }
 
             LaunchedEffect(uiState.isNightMode) {
                 applyEdgeToEdgeBars(isNight = uiState.isNightMode)
                 window.decorView.setBackgroundColor(
                     if (uiState.isNightMode) 0xFF131822.toInt() else 0xFFE5E9E2.toInt(),
                 )
-            }
-
-            LifecycleEventEffect(Lifecycle.Event.ON_START) {
-                isForeground = true
-                reducedMotion = isSystemReducedMotion()
-                viewModel.updateReducedMotion(reducedMotion)
-                viewModel.onForeground()
-            }
-
-            LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-                isForeground = false
-                viewModel.onBackground()
             }
 
             LaterTheme(isNight = uiState.isNightMode) {
@@ -82,6 +72,23 @@ class MainActivity : ComponentActivity() {
                     onAchieve = viewModel::onAchieveClicked,
                 )
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isForeground = true
+        reducedMotion = isSystemReducedMotion()
+        viewModel.updateReducedMotion(reducedMotion)
+        viewModel.onForeground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        isForeground = false
+        // Preserve in-flight tasks, urgency, and audio across screen rotation / folding
+        if (!isChangingConfigurations) {
+            viewModel.onBackground()
         }
     }
 

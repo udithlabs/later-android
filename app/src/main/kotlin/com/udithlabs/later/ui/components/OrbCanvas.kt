@@ -1,7 +1,6 @@
 package com.udithlabs.later.ui.components
 
 import android.os.SystemClock
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,6 +18,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -67,6 +67,17 @@ fun OrbDishStage(
     val orbPath = remember { Path() }
     val pointXs = remember { FloatArray(OrbPhysicsState.POINTS) }
     val pointYs = remember { FloatArray(OrbPhysicsState.POINTS) }
+    val orbColorStops = remember(palette) {
+        arrayOf(0f to palette.orbTop, 0.55f to palette.orbMid, 1f to palette.orbDeep)
+    }
+    val shadowColorStops = remember(palette) {
+        arrayOf(
+            0f to palette.orbShadow,
+            0.55f to palette.orbShadow.copy(alpha = palette.orbShadow.alpha * 0.45f),
+            1f to Color.Transparent,
+        )
+    }
+    val specColors = remember(palette) { listOf(palette.orbSpec, Color.Transparent) }
 
     val latestOnWake by rememberUpdatedState(onWake)
     val latestOnPoke by rememberUpdatedState(onPoke)
@@ -108,7 +119,7 @@ fun OrbDishStage(
                 .padding(10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
@@ -195,203 +206,211 @@ fun OrbDishStage(
                                 }
                             }
                         }
-                    },
-            ) {
-                // Observe frameTick so ONLY this Canvas redraws on physics updates
-                @Suppress("UNUSED_VARIABLE")
-                val tick = orb.frameTick
-                val side = min(size.width, size.height)
-                if (side <= 0f) return@Canvas
-
-                val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                val dishRadius = side * 0.5f
-
-                // 0. Sculpted recessed stone dish background + inner depth vignette
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0f to palette.surface,
-                            0.84f to palette.recess,
-                            1f to palette.recessInner,
-                        ),
-                        center = Offset(size.width * 0.34f, size.height * 0.28f),
-                        radius = side * 0.92f,
-                    ),
-                    radius = dishRadius,
-                    center = center,
-                )
-
-                // Soft inner rim shading for physical basin feel
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = if (palette.isNight) 0.34f else 0.08f),
-                            Color.Transparent,
-                            Color.White.copy(alpha = if (palette.isNight) 0.05f else 0.42f),
-                        ),
-                    ),
-                    radius = dishRadius,
-                    center = center,
-                    style = Stroke(width = side * 0.045f),
-                )
-
-                // 1. Concentric ripples on the stone dish
-                val rippleStroke = Stroke(width = 1.6.dp.toPx())
-                for (i in 0 until orb.ripples.size) {
-                    val rp = orb.ripples[i]
-                    drawCircle(
-                        color = palette.orbRipple.copy(alpha = rp.alpha.coerceIn(0f, 1f)),
-                        radius = rp.radius,
-                        center = Offset(rp.x, rp.y),
-                        style = rippleStroke,
-                    )
-                }
-
-                val ox = orb.cx + orb.x
-                val oy = orb.cy + orb.y
-                val baseR = orb.baseRadius
-
-                // 2. Soft offset contact shadow (pure radial gradient, zero blur overhead)
-                val shRx = baseR * (0.98f + orb.sleepiness * 0.1f)
-                val shRy = baseR * 0.34f
-                val shadowOffsetX = ox + 4.dp.toPx()
-                val shadowOffsetY = oy + baseR * 0.88f
-                withTransform({
-                    translate(left = shadowOffsetX, top = shadowOffsetY)
-                    scale(scaleX = 1f, scaleY = shRy / shRx, pivot = Offset.Zero)
-                }) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0f to palette.orbShadow,
-                                0.55f to palette.orbShadow.copy(alpha = palette.orbShadow.alpha * 0.45f),
-                                1f to Color.Transparent,
-                            ),
-                            center = Offset.Zero,
-                            radius = shRx,
-                        ),
-                        radius = shRx,
-                        center = Offset.Zero,
-                    )
-                }
-
-                // 3. Smooth closed quadratic spline around the 32 soft-body vertices
-                val count = OrbPhysicsState.POINTS
-                val twoPi = 2f * PI.toFloat()
-                for (i in 0 until count) {
-                    val a = (i.toFloat() / count) * twoPi
-                    val r = baseR * orb.radii[i]
-                    pointXs[i] = ox + cos(a) * r
-                    pointYs[i] = oy + sin(a) * r
-                }
-
-                orbPath.reset()
-                val startMidX = (pointXs[count - 1] + pointXs[0]) * 0.5f
-                val startMidY = (pointYs[count - 1] + pointYs[0]) * 0.5f
-                orbPath.moveTo(startMidX, startMidY)
-                for (i in 0 until count) {
-                    val next = (i + 1) % count
-                    val midX = (pointXs[i] + pointXs[next]) * 0.5f
-                    val midY = (pointYs[i] + pointYs[next]) * 0.5f
-                    orbPath.quadraticTo(pointXs[i], pointYs[i], midX, midY)
-                }
-                orbPath.close()
-
-                // Rich tactile wax/ceramic gradient fill
-                drawPath(
-                    path = orbPath,
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0f to palette.orbTop,
-                            0.55f to palette.orbMid,
-                            1f to palette.orbDeep,
-                        ),
-                        center = Offset(ox - baseR * 0.34f, oy - baseR * 0.36f),
-                        radius = baseR * 1.38f,
-                    ),
-                )
-
-                // Rim highlight stroke
-                drawPath(
-                    path = orbPath,
-                    color = palette.orbRim,
-                    style = Stroke(width = 1.5.dp.toPx()),
-                )
-
-                // Clipped soft caustic sheen crescent (dt-normalized via orb.phase)
-                clipPath(orbPath) {
-                    val sheenDrift = sin((orb.phase * 0.65f).toDouble()).toFloat() * 4.dp.toPx()
-                    val sheenCenter = Offset(ox - baseR * 0.32f + sheenDrift, oy - baseR * 0.38f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(palette.orbSpec, Color.Transparent),
-                            center = sheenCenter,
-                            radius = baseR * 0.64f,
-                        ),
-                        radius = baseR * 0.64f,
-                        center = sheenCenter,
-                    )
-                }
-
-                // 4. Minimalist half-lidded sleepy eyes / closed sleeping arcs / annoyed brows
-                val lookX = orb.lazyLookX * (baseR * 0.11f) * (1f - orb.sleepiness)
-                val lookY = orb.lazyLookY * (baseR * 0.08f) * (1f - orb.sleepiness) + orb.sleepiness * (baseR * 0.04f)
-                val eyeSpread = baseR * 0.28f
-                val eyeCenterY = oy - baseR * 0.04f + lookY
-                val blinkFactor = if (orb.blinking) 1f - abs(1f - orb.blinkProgress) else 0f
-                val lidClosed = min(1f, max(blinkFactor, orb.sleepiness * 0.98f))
-                val annoyed = if (orb.urgency > 35f) (orb.urgency - 35f) / 65f else 0f
-
-                val arcStroke = Stroke(
-                    width = max(2.6.dp.toPx(), baseR * 0.036f),
-                    cap = StrokeCap.Round,
-                )
-                val browStrokeWidth = 2.2.dp.toPx()
-
-                for (sideSign in intArrayOf(-1, 1)) {
-                    val ex = ox + sideSign * eyeSpread + lookX
-                    val ey = eyeCenterY
-
-                    if (lidClosed > 0.72f) {
-                        val arcR = baseR * 0.095f
-                        drawArc(
-                            color = palette.orbEye,
-                            startAngle = 36f,
-                            sweepAngle = 108f,
-                            useCenter = false,
-                            topLeft = Offset(ex - arcR, ey - 2.dp.toPx() - arcR),
-                            size = Size(arcR * 2f, arcR * 2f),
-                            style = arcStroke,
-                        )
-                    } else {
-                        val eyeW = baseR * 0.14f
-                        val openH = max(
-                            2.8.dp.toPx(),
-                            baseR * (0.045f + orb.wideEyes * 0.075f) *
-                                (1f - lidClosed * 0.85f) *
-                                (1f - annoyed * 0.45f),
-                        )
-                        drawRoundRect(
-                            color = palette.orbEye,
-                            topLeft = Offset(ex - eyeW * 0.5f, ey - openH * 0.5f),
-                            size = Size(eyeW, openH),
-                            cornerRadius = CornerRadius(openH * 0.5f, openH * 0.5f),
-                        )
-
-                        if (annoyed > 0.15f) {
-                            val browY = ey - baseR * 0.11f
-                            val tilt = sideSign * annoyed * baseR * 0.042f
-                            drawLine(
-                                color = palette.orbEye,
-                                start = Offset(ex - eyeW * 0.65f, browY - tilt),
-                                end = Offset(ex + eyeW * 0.65f, browY + tilt),
-                                strokeWidth = browStrokeWidth,
-                                cap = StrokeCap.Round,
-                            )
-                        }
                     }
-                }
-            }
+                    .drawWithCache {
+                        val side = min(size.width, size.height)
+                        val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                        val dishRadius = side * 0.5f
+                        val dishBrush = if (side > 0f) {
+                            Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0f to palette.surface,
+                                    0.84f to palette.recess,
+                                    1f to palette.recessInner,
+                                ),
+                                center = Offset(size.width * 0.34f, size.height * 0.28f),
+                                radius = side * 0.92f,
+                            )
+                        } else {
+                            null
+                        }
+                        val rimBrush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = if (palette.isNight) 0.34f else 0.08f),
+                                Color.Transparent,
+                                Color.White.copy(alpha = if (palette.isNight) 0.05f else 0.42f),
+                            ),
+                        )
+                        val rimStroke = Stroke(width = side * 0.045f)
+                        val rippleStroke = Stroke(width = 1.6.dp.toPx())
+                        val orbRimStroke = Stroke(width = 1.5.dp.toPx())
+                        val browStrokeWidth = 2.2.dp.toPx()
+                        val shadowShiftPx = 4.dp.toPx()
+                        val sheenAmpPx = 4.dp.toPx()
+                        val eyeOffsetPx = 2.dp.toPx()
+                        val minEyeHeightPx = 2.8.dp.toPx()
+                        val arcStroke = Stroke(
+                            width = max(2.6.dp.toPx(), side * 0.275f * 0.036f),
+                            cap = StrokeCap.Round,
+                        )
+
+                        onDrawBehind {
+                            // Observe frameTick so ONLY this draw layer redraws on physics updates
+                            @Suppress("UNUSED_VARIABLE")
+                            val tick = orb.frameTick
+                            if (side <= 0f || dishBrush == null) return@onDrawBehind
+
+                            // 0. Cached sculpted recessed stone dish background + inner rim depth
+                            drawCircle(
+                                brush = dishBrush,
+                                radius = dishRadius,
+                                center = center,
+                            )
+                            drawCircle(
+                                brush = rimBrush,
+                                radius = dishRadius,
+                                center = center,
+                                style = rimStroke,
+                            )
+
+                            // 1. Concentric ripples on the stone dish
+                            for (i in 0 until orb.ripples.size) {
+                                val rp = orb.ripples[i]
+                                drawCircle(
+                                    color = palette.orbRipple.copy(alpha = rp.alpha.coerceIn(0f, 1f)),
+                                    radius = rp.radius,
+                                    center = Offset(rp.x, rp.y),
+                                    style = rippleStroke,
+                                )
+                            }
+
+                            val ox = orb.cx + orb.x
+                            val oy = orb.cy + orb.y
+                            val baseR = orb.baseRadius
+
+                            // 2. Soft offset contact shadow (pure radial gradient, zero blur overhead)
+                            val shRx = baseR * (0.98f + orb.sleepiness * 0.1f)
+                            val shRy = baseR * 0.34f
+                            val shadowOffsetX = ox + shadowShiftPx
+                            val shadowOffsetY = oy + baseR * 0.88f
+                            withTransform({
+                                translate(left = shadowOffsetX, top = shadowOffsetY)
+                                scale(scaleX = 1f, scaleY = shRy / shRx, pivot = Offset.Zero)
+                            }) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colorStops = shadowColorStops,
+                                        center = Offset.Zero,
+                                        radius = shRx,
+                                    ),
+                                    radius = shRx,
+                                    center = Offset.Zero,
+                                )
+                            }
+
+                            // 3. Smooth closed quadratic spline around the 32 soft-body vertices
+                            val count = OrbPhysicsState.POINTS
+                            val twoPi = 2f * PI.toFloat()
+                            for (i in 0 until count) {
+                                val a = (i.toFloat() / count) * twoPi
+                                val r = baseR * orb.radii[i]
+                                pointXs[i] = ox + cos(a) * r
+                                pointYs[i] = oy + sin(a) * r
+                            }
+
+                            orbPath.reset()
+                            val startMidX = (pointXs[count - 1] + pointXs[0]) * 0.5f
+                            val startMidY = (pointYs[count - 1] + pointYs[0]) * 0.5f
+                            orbPath.moveTo(startMidX, startMidY)
+                            for (i in 0 until count) {
+                                val next = (i + 1) % count
+                                val midX = (pointXs[i] + pointXs[next]) * 0.5f
+                                val midY = (pointYs[i] + pointYs[next]) * 0.5f
+                                orbPath.quadraticTo(pointXs[i], pointYs[i], midX, midY)
+                            }
+                            orbPath.close()
+
+                            // Rich tactile wax/ceramic gradient fill
+                            drawPath(
+                                path = orbPath,
+                                brush = Brush.radialGradient(
+                                    colorStops = orbColorStops,
+                                    center = Offset(ox - baseR * 0.34f, oy - baseR * 0.36f),
+                                    radius = baseR * 1.38f,
+                                ),
+                            )
+
+                            // Rim highlight stroke
+                            drawPath(
+                                path = orbPath,
+                                color = palette.orbRim,
+                                style = orbRimStroke,
+                            )
+
+                            // Clipped soft caustic sheen crescent (dt-normalized via orb.phase)
+                            clipPath(orbPath) {
+                                val sheenDrift = sin((orb.phase * 0.65f).toDouble()).toFloat() * sheenAmpPx
+                                val sheenCenter = Offset(ox - baseR * 0.32f + sheenDrift, oy - baseR * 0.38f)
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = specColors,
+                                        center = sheenCenter,
+                                        radius = baseR * 0.64f,
+                                    ),
+                                    radius = baseR * 0.64f,
+                                    center = sheenCenter,
+                                )
+                            }
+
+                            // 4. Minimalist half-lidded sleepy eyes / closed sleeping arcs / annoyed brows
+                            val lookX = orb.lazyLookX * (baseR * 0.11f) * (1f - orb.sleepiness)
+                            val lookY = orb.lazyLookY * (baseR * 0.08f) * (1f - orb.sleepiness) +
+                                orb.sleepiness * (baseR * 0.04f)
+                            val eyeSpread = baseR * 0.28f
+                            val eyeCenterY = oy - baseR * 0.04f + lookY
+                            val blinkFactor = if (orb.blinking) 1f - abs(1f - orb.blinkProgress) else 0f
+                            val lidClosed = min(1f, max(blinkFactor, orb.sleepiness * 0.98f))
+                            val annoyed = if (orb.urgency > 35f) (orb.urgency - 35f) / 65f else 0f
+
+                            var sideIdx = 0
+                            while (sideIdx < 2) {
+                                val sideSign = if (sideIdx == 0) -1 else 1
+                                val ex = ox + sideSign * eyeSpread + lookX
+                                val ey = eyeCenterY
+
+                                if (lidClosed > 0.72f) {
+                                    val arcR = baseR * 0.095f
+                                    drawArc(
+                                        color = palette.orbEye,
+                                        startAngle = 36f,
+                                        sweepAngle = 108f,
+                                        useCenter = false,
+                                        topLeft = Offset(ex - arcR, ey - eyeOffsetPx - arcR),
+                                        size = Size(arcR * 2f, arcR * 2f),
+                                        style = arcStroke,
+                                    )
+                                } else {
+                                    val eyeW = baseR * 0.14f
+                                    val openH = max(
+                                        minEyeHeightPx,
+                                        baseR * (0.045f + orb.wideEyes * 0.075f) *
+                                            (1f - lidClosed * 0.85f) *
+                                            (1f - annoyed * 0.45f),
+                                    )
+                                    drawRoundRect(
+                                        color = palette.orbEye,
+                                        topLeft = Offset(ex - eyeW * 0.5f, ey - openH * 0.5f),
+                                        size = Size(eyeW, openH),
+                                        cornerRadius = CornerRadius(openH * 0.5f, openH * 0.5f),
+                                    )
+
+                                    if (annoyed > 0.15f) {
+                                        val browY = ey - baseR * 0.11f
+                                        val tilt = sideSign * annoyed * baseR * 0.042f
+                                        drawLine(
+                                            color = palette.orbEye,
+                                            start = Offset(ex - eyeW * 0.65f, browY - tilt),
+                                            end = Offset(ex + eyeW * 0.65f, browY + tilt),
+                                            strokeWidth = browStrokeWidth,
+                                            cap = StrokeCap.Round,
+                                        )
+                                    }
+                                }
+                                sideIdx++
+                            }
+                        }
+                    },
+            )
         }
     }
 }
