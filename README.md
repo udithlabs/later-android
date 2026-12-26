@@ -31,3 +31,7 @@ apksigner verify --print-certs later.apk
 # Install later.apk onto a USB-connected Android phone (API 26+)
 adb install -r later.apk
 ```
+
+## License
+
+`later.` for Android is licensed under the [GNU General Public License v3.0](LICENSE).
